@@ -3,9 +3,9 @@
 
 <img src="https://github.com/user-attachments/assets/e8a3df6b-6e67-485a-ae1c-018ac24e87d4" width="120" height="120" style="border-radius: 24px;" alt="HyperIsland Icon"/>
 
-# OPPOPods
+# OppoPods-HiRes空间音频同开 (`OppoPods-HiRes-AliveAudio`)
 
-**为 HyperOS 设备提供系统级 OPPO 耳机控制**
+> 基于 [`1812z/OppoPods`](https://github.com/1812z/OppoPods) 的 Fork，为 HyperOS 设备提供系统级 OPPO 耳机控制，支持 **Hi-Res（LHDC V5）+ 手机端空间音频（Alive Audio）+ 100Hz 头部追踪** 同时开启。
 
 [![GitHub Release](https://img.shields.io/github/v/release/1812z/OppoPods?style=flat-square&logo=github&color=black)](https://github.com/1812z/OppoPods/releases)
 ![Downloads](https://img.shields.io/github/downloads/1812z/OppoPods/total?style=flat-square)
@@ -20,6 +20,56 @@
 
 
 为小米 HyperOS 设备提供系统级 OPPO 耳机控制的 Xposed 模块。
+
+---
+
+## 本修改版相对原版（1812z/OppoPods）的改动
+
+本 Fork 在原版 `OppoPods` 基础上，面向 **小米 HyperOS + OPPO Enco X3（LHDC V5 Hi-Res）** 移植并完善了 **Hi-Res 与手机端空间音频（含 100Hz 头部追踪）同时开启** 的完整链路，并彻底解决了 HyperOS 后台音效管家导致的断声与自动关闭问题。
+
+### 核心新增与改进
+
+1. **Hi-Res（LHDC V5）与空间音频解除互斥 + 手机端空间音频引擎**
+   - 新增「空间音频引擎」选项（`SPATIAL_ENGINE_AUTO_WITH_HIRES` 仅 Hi-Res 时用手机端 / `SPATIAL_ENGINE_ALWAYS_PHONE` 始终手机端 / `SPATIAL_ENGINE_ALWAYS_HEADSET` 始终耳机端）。
+   - 开启 Hi-Res 时，不再禁用空间音频，而是自动切换到 Android 系统 `Spatializer` 管线进行手机端空间音频渲染，同时支持通过蓝牙经典 HID 通道采集耳机 100Hz 头部追踪姿态数据。
+   - 当配合配套模块 **[ColorOS空间音频挂载模块 (`ColorOS-AliveAudio-Module`)](https://github.com/GodDancing/ColorOS-AliveAudio-Module)** 使用时，可在小米设备上获得与 ColorOS 一致的 Hi-Res + 空间音频 + 100Hz 头追体验。
+2. **HFP 厂商 AT 握手放行（无需开启 LE Audio）**
+   - 在 `OppoLeAudioHook` 中，即使未开启 LE Audio，只要启用了手机端空间音频且设备为 OPPO 耳机，也会自动应答 `+VDID: 1946` 等厂商 AT 指令，确保耳机上报空间音频/头追相关能力。
+3. **断连 / 重连空间音频状态持久化与自动恢复**
+   - 按耳机 MAC 地址将用户选择的手机端空间音频模式（关闭 / 固定 / 头部追踪）持久化到 `oppopods_phone_spatial_state` `SharedPreferences`。
+   - 耳机断连时以 `BLUETOOTH_UID` 干净关闭系统 `Spatializer`（不擦除用户偏好）；重新连接并在 Hi-Res 状态就绪后自动恢复断连前的空间音频模式。
+4. **HyperOS `system_server` 单点隔离防护（根治锁屏 / 下拉状态栏 / 来短信断声）**
+   - 新增 `SpatializerGuardHook`（使用 libxposed API 102 的 `onSystemServerStarting`，仅运行在 `system_server` 单点，**无需额外添加 `systemui`、`powerkeeper`、`securitycenter`、`misound` 等作用域**）：
+     - Hook `AudioService.isSpatializerEnabled()`：在手机端空间音频启用期间，仅对小米后台音效管家进程（`com.android.systemui`、`com.miui.powerkeeper`、`com.miui.securitycenter`、`com.milink.service`、`com.miui.misound`）返回 `false`，阻止其在 `effect_implementer=none` 时向 `audioserver` 发送 `effect_switch_fade=true`（避免底层 `PAL: muteActiveRxStream(1)` 硬件静音 ~420ms）；音乐 App、蓝牙服务、`OppoPods` 和系统设置仍获取真实状态。
+     - Hook `AudioSystem.setParameters("effect_switch_fade=...")`：拦截 `system_server` 进程自身发出的淡出静音指令。
+     - Hook `AudioService.setSpatializerEnabled()` + `SpatializerHelper.setFeatureEnabled(false)`：记录真实调用 UID，阻止非 `BLUETOOTH_UID` 进程偷关系统 `Spatializer`，始终放行 `com.android.bluetooth`（即 `OppoPods` 自身开关与断连清理）。
+5. **构建工具链适配**
+   - 将 Gradle / Kotlin JVM Toolchain 从 Java 22 调整为 **Java 21**，便于本地 JDK 21 环境直接编译。
+
+### 相对原版的修改文件清单
+
+| 类型 | 文件路径 | 修改内容 |
+| --- | --- | --- |
+| 新增 | `app/src/main/java/moe/chenxy/oppopods/pods/PhoneSpatialAudioController.kt` | 封装 Android `Spatializer` 控制、经典蓝牙 100Hz HID 头追管理，以及按耳机 MAC 持久化/恢复空间音频模式 |
+| 新增 | `app/src/main/java/moe/chenxy/oppopods/hook/SpatializerGuardHook.kt` | `system_server` 单点隔离：对小米后台音效管家屏蔽 `isSpatializerEnabled()`、拦截 `effect_switch_fade` 与非蓝牙 `setFeatureEnabled(false)` |
+| 修改 | `app/src/main/java/moe/chenxy/oppopods/hook/HookEntry.kt` | 新增 `onSystemServerStarting()` 回调，在 `system_server` 加载 `SpatializerGuardHook` |
+| 修改 | `app/src/main/java/moe/chenxy/oppopods/pods/RfcommController.kt` | 接入 `PhoneSpatialAudioController`，处理 Hi-Res 与空间音频切换、断连清理及重连后自动恢复 |
+| 修改 | `app/src/main/java/moe/chenxy/oppopods/hook/leaudio/OppoLeAudioHook.kt` | 手机端空间音频启用时对 OPPO 耳机放行 HFP 厂商 AT 握手 |
+| 修改 | `app/src/main/java/moe/chenxy/oppopods/config/ConfigManager.kt` | 新增 `spatialAudioEngine` 配置项及 `phoneSpatialAudio()` 等辅助方法 |
+| 修改 | `app/src/main/java/moe/chenxy/oppopods/ui/MainUI.kt` / `MainTabs.kt` / `ui/pages/PodDetailPage.kt` | 解除手机端引擎下的 Hi-Res 与空间音频互斥，在耳机详情页新增「空间音频引擎」下拉选择器 |
+| 修改 | `app/src/main/res/values/strings.xml` / `values-zh-rCN/strings.xml` | 新增空间音频引擎中英文文案 |
+| 修改 | `app/src/main/resources/META-INF/xposed/scope.list` / `res/values/arrays.xml` | 在推荐作用域中新增 `system`（`android`），供 `onSystemServerStarting` 生效 |
+| 修改 | `app/build.gradle.kts` / `gradle/gradle-daemon-jvm.properties` | JVM Toolchain 调整为 Java 21 |
+
+### 修改版额外使用要求
+
+- LSPosed 推荐作用域保持精简，共 5 项：`com.android.bluetooth`、`system`（系统框架）、`com.milink.service`、`com.xiaomi.bluetooth`、`com.android.settings`。
+- **首次安装或更新涉及 `system_server` Hook 的版本后，需要重启一次手机**使其生效。
+- 本地编译命令：`./gradlew assembleDebug`，输出 APK 位于 `app/build/outputs/apk/debug/app-debug.apk`。
+
+---
+
+## 原版功能说明
 
 
 ### 耳机功能

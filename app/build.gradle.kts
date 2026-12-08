@@ -24,7 +24,7 @@ android {
         minSdk = 35
         targetSdk = 36
         versionCode = 22
-        versionName = "2.3.4"
+        versionName = "2.3.4-pro"
     }
 
     buildTypes {
@@ -87,12 +87,12 @@ androidComponents {
 
 java {
     toolchain {
-        languageVersion = JavaLanguageVersion.of(JavaVersion.VERSION_22.majorVersion)
+        languageVersion = JavaLanguageVersion.of(JavaVersion.VERSION_21.majorVersion)
     }
 }
 
 kotlin {
-    jvmToolchain(JavaVersion.VERSION_22.majorVersion.toInt())
+    jvmToolchain(JavaVersion.VERSION_21.majorVersion.toInt())
 }
 
 configurations.configureEach {

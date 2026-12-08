@@ -219,6 +219,8 @@ fun MainUI(
     val islandShowTimings = remember { mutableStateOf(appConfig.islandShowTimings) }
     val islandExpandable = remember { mutableStateOf(appConfig.islandExpandable) }
     val spatialAudioMode = remember { mutableStateOf(prefs.getInt("spatial_audio_mode", ConfigManager.SPATIAL_AUDIO_OFF)) }
+    val spatialAudioEngine = remember { mutableStateOf(ConfigManager.spatialAudioEngine()) }
+    val phoneSpatializerAvailable = remember { moe.chenxy.oppopods.pods.PhoneSpatialAudioController.isAvailable(context) }
     val eqPreset = remember { mutableStateOf(-1) }
     val eqDevicePresets = remember { mutableStateOf<List<EqDevicePreset>>(emptyList()) }
     val earphonePrefs = remember { mutableStateOf(PodImagePrefs.load(prefs)) }
@@ -962,6 +964,15 @@ fun MainUI(
                 onGameModeChange = { setGameMode(it) },
                 spatialAudioMode = spatialAudioMode.value,
                 onSpatialAudioModeChange = { setSpatialAudioMode(it) },
+                spatialAudioEngine = spatialAudioEngine.value,
+                spatialAudioEngineSupported = phoneSpatializerAvailable,
+                onSpatialAudioEngineChange = { engine ->
+                    spatialAudioEngine.value = engine
+                    ConfigManager.updateSpatialAudioEngine(prefs, xposedService, engine)
+                    if (spatialAudioMode.value != ConfigManager.SPATIAL_AUDIO_OFF) {
+                        setSpatialAudioMode(spatialAudioMode.value)
+                    }
+                },
                 equalizerVisible = displayCapabilities.eqPresets.isNotEmpty() ||
                     displayCapabilities.customEqSupported,
                 dualDeviceSupported = displayCapabilities.dualDeviceSupported,
@@ -983,7 +994,7 @@ fun MainUI(
                 onFindEarbudsChange = if (displayCapabilities.findEarbudsSupported) ::setFindEarbudsRinging else null,
                 displayHiRes = displayHiRes,
                 hiResSupported = displayCapabilities.hiResSupported,
-                hiResMutexWithSpatialAudio = displayCapabilities.spatialHiResMutex,
+                hiResMutexWithSpatialAudio = displayCapabilities.spatialHiResMutex && !(spatialAudioEngine.value != ConfigManager.SPATIAL_ENGINE_ALWAYS_HEADSET && phoneSpatializerAvailable),
                 onHiResChange = { setHiRes(it) },
                 spatialAudioSupported = displayCapabilities.spatialAudioSupported,
                 spatialSoundSupported = displayCapabilities.spatialSoundSwitchSupported,

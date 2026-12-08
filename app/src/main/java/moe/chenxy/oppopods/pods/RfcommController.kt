@@ -106,6 +106,9 @@ object RfcommController {
     /** True once the bud itself reported a Hi-Res state for this connection. */
     @Volatile
     private var hiResStateKnown: Boolean = false
+    /** True once saved phone-side spatial audio mode has been restored for this connection. */
+    @Volatile
+    private var phoneSpatialRestoredForConnection: Boolean = false
     /** Throttle for the single-feature 0x010D Hi-Res query. */
     @Volatile
     private var lastHiResQueryMs: Long = 0L
@@ -696,11 +699,18 @@ object RfcommController {
         readerJob?.cancel()
         closeSocketOnly()
         if (!::mDevice.isInitialized || mDevice.address != device.address) {
-            currentSpatialAudioMode = SpatialAudioMode.OFF
+            currentSpatialAudioMode = if (ConfigManager.spatialAudioEngine() == ConfigManager.SPATIAL_ENGINE_ALWAYS_PHONE &&
+                PhoneSpatialAudioController.isAvailable(context)
+            ) {
+                PhoneSpatialAudioController.getCurrentMode(context, device.address)
+            } else {
+                SpatialAudioMode.OFF
+            }
         }
         mContext = context
         mDevice = device
         mPrefs = prefs
+        phoneSpatialRestoredForConnection = false
         wearAudioRestoreRoute = null
         currentWearStatus = WearStatus()
         cachedDeviceName = device.name ?: ""
@@ -1169,8 +1179,27 @@ object RfcommController {
         val spatialAudioResult = SpatialAudioParser.parseMode(packet)
         if (spatialAudioResult != null) {
             Log.i(TAG, "Spatial audio mode received: $spatialAudioResult")
-            currentSpatialAudioMode = spatialAudioResult
-            changeUISpatialAudioStatus(spatialAudioResult)
+            if (usePhoneSpatialAudio()) {
+                if (spatialAudioResult != SpatialAudioMode.OFF && ::mDevice.isInitialized) {
+                    // Keep earbuds' own DSP spatial audio OFF so it never conflicts with LHDC + phone Spatializer.
+                    Log.i(TAG, "Phone spatial audio active: turning off earbuds DSP spatial audio ($spatialAudioResult)")
+                    CoroutineScope(Dispatchers.IO).launch {
+                        sendPacketSafe(Enums.spatialAudioPacket(SpatialAudioMode.OFF), "disable earbuds spatial for phone spatializer")
+                    }
+                }
+                val ctx = mContext
+                maybeRestorePhoneSpatialOnConnect(currentHiRes)
+                val phoneMode = if (ctx != null && ::mDevice.isInitialized) {
+                    PhoneSpatialAudioController.getCurrentMode(ctx, mDevice.address)
+                } else {
+                    currentSpatialAudioMode
+                }
+                currentSpatialAudioMode = phoneMode
+                changeUISpatialAudioStatus(phoneMode)
+            } else {
+                currentSpatialAudioMode = spatialAudioResult
+                changeUISpatialAudioStatus(spatialAudioResult)
+            }
             return
         }
 
@@ -1385,11 +1414,13 @@ object RfcommController {
         currentGameMode = false
         currentTransparencyVocalEnhancement = false
         currentSpatialAudioMode = SpatialAudioMode.OFF
+        PhoneSpatialAudioController.onDeviceDisconnected()
         currentEqPreset = -1
         currentDeviceEqPresets = emptyList()
         currentDualDeviceConnection = false
         currentHiRes = false
         hiResStateKnown = false
+        phoneSpatialRestoredForConnection = false
         lastHiResWriteMs = 0L
         currentProductId = null
         artworkColor = null
@@ -1605,8 +1636,57 @@ object RfcommController {
         }
     }
 
+    private fun canCoexistWithHiRes(): Boolean {
+        val ctx = mContext ?: return false
+        return ConfigManager.spatialAudioEngine() != ConfigManager.SPATIAL_ENGINE_ALWAYS_HEADSET &&
+            PhoneSpatialAudioController.isAvailable(ctx)
+    }
+
+    private fun usePhoneSpatialAudio(hiResActive: Boolean = currentHiRes): Boolean {
+        val ctx = mContext ?: return false
+        if (!PhoneSpatialAudioController.isAvailable(ctx)) return false
+        return when (ConfigManager.spatialAudioEngine()) {
+            ConfigManager.SPATIAL_ENGINE_ALWAYS_PHONE -> true
+            ConfigManager.SPATIAL_ENGINE_AUTO_WITH_HIRES -> hiResActive
+            else -> false
+        }
+    }
+
+    private suspend fun sendEarbudsSpatialMode(mode: Int, session: SpatialAudioSession?) {
+        if (session == null || socket !== session.socket) return
+        val supportsSpatialType = withTimeoutOrNull(SPATIAL_HANDSHAKE_WAIT_MS) {
+            session.supportsSpatialType.filterNotNull().first()
+        } == true
+        if (socket !== session.socket) return
+        val capabilities = currentCapabilities()
+        val effectiveMode = SpatialAudioMode.forControl(
+            mode, supportsSpatialType, capabilities.spatialAudioSupported,
+        )
+        val packet = if (supportsSpatialType) {
+            Enums.spatialAudioPacket(effectiveMode)
+        } else {
+            Enums.spatialSoundSwitchPacket(effectiveMode != SpatialAudioMode.OFF)
+        }
+        sendPacketSafe(packet, "earbuds spatial audio ($effectiveMode)", expectedSocket = session.socket)
+    }
+
     fun setSpatialAudioMode(mode: Int) {
         val normalizedMode = mode.coerceIn(SpatialAudioMode.OFF, SpatialAudioMode.HEAD_TRACKING)
+        val phoneCtx = mContext
+        if (phoneCtx != null && usePhoneSpatialAudio() && ::mDevice.isInitialized) {
+            Log.i(TAG, "setSpatialAudioMode (phone Spatializer): requested=$normalizedMode addr=${mDevice.address}")
+            currentSpatialAudioMode = normalizedMode
+            changeUISpatialAudioStatus(normalizedMode)
+            CoroutineScope(Dispatchers.IO).launch {
+                // Ensure earbuds' own DSP spatial audio stays OFF to prevent LHDC overload/crackling.
+                sendEarbudsSpatialMode(SpatialAudioMode.OFF, spatialAudioSession)
+                PhoneSpatialAudioController.applyMode(phoneCtx, mDevice, normalizedMode)
+            }
+            return
+        }
+        if (phoneCtx != null && ::mDevice.isInitialized && PhoneSpatialAudioController.isActiveForPhone()) {
+            PhoneSpatialAudioController.applyMode(phoneCtx, mDevice, SpatialAudioMode.OFF, persist = false)
+        }
         val session = spatialAudioSession ?: run {
             reconnectNowForRequest("spatial audio control")
             changeUISpatialAudioStatus(currentSpatialAudioMode)
@@ -1649,6 +1729,25 @@ object RfcommController {
 
     private fun applyLegacySpatialSound(session: SpatialAudioSession, enabled: Boolean) {
         if (session.supportsSpatialType.value == true || socket !== session.socket) return
+        if (usePhoneSpatialAudio()) {
+            if (enabled) {
+                CoroutineScope(Dispatchers.IO).launch {
+                    sendPacketSafe(Enums.spatialSoundSwitchPacket(false), "disable legacy earbuds spatial", expectedSocket = session.socket)
+                }
+            }
+            if (::mDevice.isInitialized) {
+                val ctx = mContext
+                maybeRestorePhoneSpatialOnConnect(currentHiRes)
+                val phoneMode = if (ctx != null && ::mDevice.isInitialized) {
+                    PhoneSpatialAudioController.getCurrentMode(ctx, mDevice.address)
+                } else {
+                    currentSpatialAudioMode
+                }
+                currentSpatialAudioMode = phoneMode
+                changeUISpatialAudioStatus(phoneMode)
+            }
+            return
+        }
         currentSpatialAudioMode = if (enabled) SpatialAudioMode.FIXED else SpatialAudioMode.OFF
         changeUISpatialAudioStatus(currentSpatialAudioMode)
     }
@@ -1733,7 +1832,8 @@ object RfcommController {
             changeUIHiResStatus(currentHiRes)
             return
         }
-        if (enabled && capabilities.spatialHiResMutex &&
+        val coexist = canCoexistWithHiRes()
+        if (enabled && capabilities.spatialHiResMutex && !coexist &&
             currentSpatialAudioMode != SpatialAudioMode.OFF
         ) {
             Log.w(TAG, "setHiRes ignored: spatial audio is on and the model marks it mutually exclusive")
@@ -1745,8 +1845,28 @@ object RfcommController {
         RfcommLog.i(mContext, TAG, "setHiRes: $enabled")
         currentHiRes = enabled
         changeUIHiResStatus(enabled)
+        val activeSpatialMode = currentSpatialAudioMode
+        val autoSwitchEngine = ConfigManager.spatialAudioEngine() == ConfigManager.SPATIAL_ENGINE_AUTO_WITH_HIRES &&
+            coexist && activeSpatialMode != SpatialAudioMode.OFF
+        val phoneCtx = mContext
         CoroutineScope(Dispatchers.IO).launch {
-            writeHiRes(enabled)
+            if (autoSwitchEngine && phoneCtx != null && ::mDevice.isInitialized) {
+                if (enabled) {
+                    // Transition: Earbuds DSP spatial -> OFF, then Hi-Res ON, then Phone Spatializer ON.
+                    sendEarbudsSpatialMode(SpatialAudioMode.OFF, spatialAudioSession)
+                    delay(150)
+                    writeHiRes(true)
+                    PhoneSpatialAudioController.applyMode(phoneCtx, mDevice, activeSpatialMode)
+                } else {
+                    // Transition: Phone Spatializer -> OFF, then Hi-Res OFF, then restore Earbuds DSP spatial.
+                    PhoneSpatialAudioController.applyMode(phoneCtx, mDevice, SpatialAudioMode.OFF)
+                    writeHiRes(false)
+                    delay(300)
+                    sendEarbudsSpatialMode(activeSpatialMode, spatialAudioSession)
+                }
+            } else {
+                writeHiRes(enabled)
+            }
             // Verify against the bud's own state: corrects the optimistic UI when the write
             // was refused or the bud flipped something else (e.g. spatial audio).
             delay(350)
@@ -1777,6 +1897,24 @@ object RfcommController {
         }
         currentHiRes = enabled
         changeUIHiResStatus(enabled)
+        maybeRestorePhoneSpatialOnConnect(enabled)
+    }
+
+    private fun maybeRestorePhoneSpatialOnConnect(hiResActive: Boolean) {
+        if (phoneSpatialRestoredForConnection) return
+        val ctx = mContext ?: return
+        if (!::mDevice.isInitialized || !usePhoneSpatialAudio(hiResActive)) return
+        phoneSpatialRestoredForConnection = true
+        val savedMode = PhoneSpatialAudioController.getSavedMode(ctx, mDevice.address)
+        if (savedMode == SpatialAudioMode.OFF) return
+        Log.i(TAG, "Restoring saved phone spatial audio mode=$savedMode on reconnect (hiRes=$hiResActive)")
+        RfcommLog.i(ctx, TAG, "Restoring saved phone spatial mode=$savedMode on reconnect")
+        currentSpatialAudioMode = savedMode
+        changeUISpatialAudioStatus(savedMode)
+        CoroutineScope(Dispatchers.IO).launch {
+            sendEarbudsSpatialMode(SpatialAudioMode.OFF, spatialAudioSession)
+            PhoneSpatialAudioController.applyMode(ctx, mDevice, savedMode, persist = false)
+        }
     }
 
     fun cycleAnc() {

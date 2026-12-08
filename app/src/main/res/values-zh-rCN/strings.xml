@@ -36,6 +36,11 @@
     <string name="spatial_audio_summary">选择空间音频模式</string>
     <string name="spatial_audio_fixed">固定</string>
     <string name="spatial_audio_head_tracking">头部跟踪</string>
+    <string name="spatial_audio_engine">空间音频引擎</string>
+    <string name="spatial_audio_engine_summary">选择空间音频由手机端还是耳机端渲染</string>
+    <string name="spatial_audio_engine_auto">仅 Hi-Res 时用手机端（推荐）</string>
+    <string name="spatial_audio_engine_phone">始终使用手机端空间音频</string>
+    <string name="spatial_audio_engine_headset">始终使用耳机端（原版互斥）</string>
     <string name="eq_preset_title">大师调音</string>
     <string name="eq_preset_summary">选择大师调音预设</string>
     <string name="eq_new">新建预设</string>

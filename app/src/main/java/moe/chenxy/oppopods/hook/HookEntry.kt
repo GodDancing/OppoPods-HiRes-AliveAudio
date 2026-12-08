@@ -5,6 +5,7 @@ import android.os.Build
 import androidx.annotation.RequiresApi
 import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface.PackageLoadedParam
+import io.github.libxposed.api.XposedModuleInterface.SystemServerStartingParam
 import moe.chenxy.oppopods.config.A2dpPreferences
 import moe.chenxy.oppopods.config.ConfigManager
 import moe.chenxy.oppopods.hook.leaudio.OppoLeAudioHook
@@ -14,6 +15,11 @@ import moe.chenxy.oppopods.hook.settings.SettingsLhdcHook
 class HookEntry : XposedModule() {
     private val TAG = "OppoPods-HookEntry"
     private val configListeners = mutableListOf<SharedPreferences.OnSharedPreferenceChangeListener>()
+
+    @RequiresApi(Build.VERSION_CODES.Q)
+    override fun onSystemServerStarting(param: SystemServerStartingParam) {
+        loadHook(SpatializerGuardHook, param.classLoader, "android")
+    }
 
     @RequiresApi(Build.VERSION_CODES.Q)
     override fun onPackageLoaded(param: PackageLoadedParam) {

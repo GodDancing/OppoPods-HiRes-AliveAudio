@@ -8,6 +8,7 @@ import android.os.Handler
 import android.os.Looper
 import java.lang.reflect.Method
 import java.util.Locale
+import moe.chenxy.oppopods.bluetooth.isOppoEarphoneName
 import moe.chenxy.oppopods.config.ConfigManager
 import moe.chenxy.oppopods.hook.HookContext
 import moe.chenxy.oppopods.hook.Log
@@ -53,24 +54,28 @@ class OppoLeAudioHook : HookContext() {
             hookBefore(findMethod("com.android.bluetooth.hfp.HeadsetStateMachine", "processUnknownAt",
                 String::class.java, BluetoothDevice::class.java)) {
                 val config = ConfigManager.current().leAudio
-                if (!config.enabled || !config.respondAt) return@hookBefore
                 val device = args[1] as? BluetoothDevice ?: return@hookBefore
-                if (!connection.isTarget(device)) return@hookBefore
-                connection.rememberClassic(device)
+                val leAudioHandshake = config.enabled && config.respondAt && connection.isTarget(device)
+                val phoneSpatialHandshake = !leAudioHandshake && ConfigManager.phoneSpatialAudio() &&
+                    isOppoEarphoneName(device.name ?: device.alias)
+                if (!leAudioHandshake && !phoneSpatialHandshake) return@hookBefore
+                if (leAudioHandshake) connection.rememberClassic(device)
                 val command = (args[0] as? String)?.trim()?.uppercase(Locale.ROOT)
                     ?.replace(" ", "")?.removePrefix("AT") ?: return@hookBefore
                 val name = command.takeWhile { it != '=' && it != ':' && it != '?' }
-                Log.i(tag, "AT received: $command from ${device.address}")
+                Log.i(tag, "AT received: $command from ${device.address} (le=$leAudioHandshake phoneSpatial=$phoneSpatialHandshake)")
                 val reply = when (name) {
-                    "+VDID" -> "+VDID: ${config.vendorId}"
+                    "+VDID" -> "+VDID: ${if (leAudioHandshake) config.vendorId else "1946"}"
                     "+VDSF" -> "+VDSF: 7"
-                    "+VDSP" -> "+VDSP=1,1"
+                    "+VDSP" -> if (leAudioHandshake) "+VDSP=1,1" else "+VDSP=1,0"
                     "+OESF" -> {
                         val values = command.substringAfter('=', "").split(',')
                         val key = values.getOrNull(0)?.toIntOrNull()
                         val requested = values.getOrNull(1)?.toIntOrNull()
+                        // 0x2B (43) matches ColorOS classic A2DP + HID Head Tracker mask from OPD2404 HCI capture.
+                        val mask = if (leAudioHandshake) (config.parsedMask() ?: 0x3F) else 0x2B
                         if (key == null || requested == null) "+OESF=0,0"
-                        else "+OESF=$key,${requested and (config.parsedMask() ?: 0x3F)}"
+                        else "+OESF=$key,${requested and mask}"
                     }
                     else -> return@hookBefore
                 }

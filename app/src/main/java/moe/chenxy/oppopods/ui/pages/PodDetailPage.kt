@@ -78,6 +78,9 @@ fun PodDetailPage(
     onGameModeChange: (Boolean) -> Unit = {},
     spatialAudioMode: Int = ConfigManager.SPATIAL_AUDIO_OFF,
     onSpatialAudioModeChange: (Int) -> Unit = {},
+    spatialAudioEngine: Int = ConfigManager.SPATIAL_ENGINE_AUTO_WITH_HIRES,
+    spatialAudioEngineSupported: Boolean = false,
+    onSpatialAudioEngineChange: (Int) -> Unit = {},
     dualDeviceConnection: Boolean = false,
     onDualDeviceConnectionChange: (Boolean) -> Unit = {},
     findEarbudsState: FindEarbudsState = FindEarbudsState.IDLE,
@@ -156,6 +159,9 @@ fun PodDetailPage(
                     onGameModeChange = onGameModeChange,
                     spatialAudioMode = spatialAudioMode,
                     onSpatialAudioModeChange = onSpatialAudioModeChange,
+                    spatialAudioEngine = spatialAudioEngine,
+                    spatialAudioEngineSupported = spatialAudioEngineSupported,
+                    onSpatialAudioEngineChange = onSpatialAudioEngineChange,
                     dualDeviceConnection = dualDeviceConnection,
                     onDualDeviceConnectionChange = onDualDeviceConnectionChange,
                     findEarbudsState = findEarbudsState,
@@ -218,6 +224,9 @@ fun PodDetailPage(
             onGameModeChange = onGameModeChange,
             spatialAudioMode = spatialAudioMode,
             onSpatialAudioModeChange = onSpatialAudioModeChange,
+            spatialAudioEngine = spatialAudioEngine,
+            spatialAudioEngineSupported = spatialAudioEngineSupported,
+            onSpatialAudioEngineChange = onSpatialAudioEngineChange,
             dualDeviceConnection = dualDeviceConnection,
             onDualDeviceConnectionChange = onDualDeviceConnectionChange,
             findEarbudsState = findEarbudsState,
@@ -255,6 +264,9 @@ private fun PodControls(
     onGameModeChange: (Boolean) -> Unit,
     spatialAudioMode: Int,
     onSpatialAudioModeChange: (Int) -> Unit,
+    spatialAudioEngine: Int,
+    spatialAudioEngineSupported: Boolean,
+    onSpatialAudioEngineChange: (Int) -> Unit,
     dualDeviceConnection: Boolean,
     onDualDeviceConnectionChange: (Boolean) -> Unit,
     findEarbudsState: FindEarbudsState,
@@ -351,6 +363,26 @@ private fun PodControls(
                 selectedIndex = spatialAudioValues.indexOf(spatialAudioMode).coerceAtLeast(0),
                 onSelectedIndexChange = { onSpatialAudioModeChange(spatialAudioValues[it]) }
             )
+            if (spatialAudioEngineSupported) {
+                val engineValues = listOf(
+                    ConfigManager.SPATIAL_ENGINE_AUTO_WITH_HIRES,
+                    ConfigManager.SPATIAL_ENGINE_ALWAYS_PHONE,
+                    ConfigManager.SPATIAL_ENGINE_ALWAYS_HEADSET,
+                )
+                val engineOptions = listOf(
+                    stringResource(R.string.spatial_audio_engine_auto),
+                    stringResource(R.string.spatial_audio_engine_phone),
+                    stringResource(R.string.spatial_audio_engine_headset),
+                )
+                AppearanceDropdown(
+                    title = stringResource(R.string.spatial_audio_engine),
+                    summary = stringResource(R.string.spatial_audio_engine_summary),
+                    enabled = true,
+                    items = engineOptions,
+                    selectedIndex = engineValues.indexOf(spatialAudioEngine).coerceAtLeast(0),
+                    onSelectedIndexChange = { onSpatialAudioEngineChange(engineValues[it]) }
+                )
+            }
         }
         if (spatialSoundSupported) {
             SwitchPreference(

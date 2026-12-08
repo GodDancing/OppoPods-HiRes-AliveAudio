@@ -23,6 +23,7 @@ data class AppConfig(
     val leAudio: LeAudioConfig = LeAudioConfig(),
     val focusNotificationQuickActions: Boolean = true,
     val autoSwitchAudioOutput: Boolean = false,
+    val spatialAudioEngine: Int = ConfigManager.SPATIAL_ENGINE_AUTO_WITH_HIRES,
 )
 
 object ConfigManager {
@@ -61,6 +62,9 @@ object ConfigManager {
     const val SPATIAL_AUDIO_OFF = 0
     const val SPATIAL_AUDIO_FIXED = 1
     const val SPATIAL_AUDIO_HEAD_TRACKING = 2
+    const val SPATIAL_ENGINE_AUTO_WITH_HIRES = 0
+    const val SPATIAL_ENGINE_ALWAYS_PHONE = 1
+    const val SPATIAL_ENGINE_ALWAYS_HEADSET = 2
     const val MILINK_CARD_GAME_MODE = 0
     const val MILINK_CARD_SPATIAL_AUDIO = 1
     const val MILINK_CARD_FIND_EARBUDS = 2
@@ -111,6 +115,15 @@ object ConfigManager {
     fun focusNotification(): Boolean = current().focusNotification
 
     fun forceHeadsetIcon(): Boolean = current().forceHeadsetIcon
+
+    fun spatialAudioEngine(): Int =
+        current().spatialAudioEngine.coerceIn(SPATIAL_ENGINE_AUTO_WITH_HIRES, SPATIAL_ENGINE_ALWAYS_HEADSET)
+
+    fun phoneSpatialAudio(): Boolean = spatialAudioEngine() != SPATIAL_ENGINE_ALWAYS_HEADSET
+
+    fun updateSpatialAudioEngine(prefs: SharedPreferences, service: XposedService?, engine: Int) {
+        save(prefs, service, current().copy(spatialAudioEngine = engine.coerceIn(SPATIAL_ENGINE_AUTO_WITH_HIRES, SPATIAL_ENGINE_ALWAYS_HEADSET)))
+    }
 
     fun fakeSupport(): String = "${fakeDeviceId()},000000000000000010000000"
 

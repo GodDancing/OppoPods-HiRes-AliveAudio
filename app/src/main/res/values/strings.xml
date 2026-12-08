@@ -35,6 +35,11 @@
     <string name="spatial_audio_summary">Choose the spatial audio mode</string>
     <string name="spatial_audio_fixed">Fixed</string>
     <string name="spatial_audio_head_tracking">Head Tracking</string>
+    <string name="spatial_audio_engine">Spatial Audio Engine</string>
+    <string name="spatial_audio_engine_summary">Choose whether spatial audio renders on phone or earbuds</string>
+    <string name="spatial_audio_engine_auto">Phone when Hi-Res is on (Recommended)</string>
+    <string name="spatial_audio_engine_phone">Always phone Spatializer</string>
+    <string name="spatial_audio_engine_headset">Always earbuds (original mutex)</string>
     <string name="eq_preset_title">Master Tuning</string>
     <string name="eq_preset_summary">Choose the master EQ preset</string>
     <string name="eq_new">New preset</string>
