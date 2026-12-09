@@ -1180,13 +1180,8 @@ object RfcommController {
         if (spatialAudioResult != null) {
             Log.i(TAG, "Spatial audio mode received: $spatialAudioResult")
             if (usePhoneSpatialAudio()) {
-                if (spatialAudioResult != SpatialAudioMode.OFF && ::mDevice.isInitialized) {
-                    // Keep earbuds' own DSP spatial audio OFF so it never conflicts with LHDC + phone Spatializer.
-                    Log.i(TAG, "Phone spatial audio active: turning off earbuds DSP spatial audio ($spatialAudioResult)")
-                    CoroutineScope(Dispatchers.IO).launch {
-                        sendPacketSafe(Enums.spatialAudioPacket(SpatialAudioMode.OFF), "disable earbuds spatial for phone spatializer")
-                    }
-                }
+                // Do NOT write SpatialAudioMode.OFF back to earbuds here: in dual-device mode
+                // another host (e.g. iOS/macOS) may legitimately enable earbuds DSP spatial audio.
                 val ctx = mContext
                 maybeRestorePhoneSpatialOnConnect(currentHiRes)
                 val phoneMode = if (ctx != null && ::mDevice.isInitialized) {
@@ -1730,11 +1725,7 @@ object RfcommController {
     private fun applyLegacySpatialSound(session: SpatialAudioSession, enabled: Boolean) {
         if (session.supportsSpatialType.value == true || socket !== session.socket) return
         if (usePhoneSpatialAudio()) {
-            if (enabled) {
-                CoroutineScope(Dispatchers.IO).launch {
-                    sendPacketSafe(Enums.spatialSoundSwitchPacket(false), "disable legacy earbuds spatial", expectedSocket = session.socket)
-                }
-            }
+            // Do NOT force earbuds spatial OFF on passive status updates (preserves dual-device peers).
             if (::mDevice.isInitialized) {
                 val ctx = mContext
                 maybeRestorePhoneSpatialOnConnect(currentHiRes)
@@ -1912,7 +1903,6 @@ object RfcommController {
         currentSpatialAudioMode = savedMode
         changeUISpatialAudioStatus(savedMode)
         CoroutineScope(Dispatchers.IO).launch {
-            sendEarbudsSpatialMode(SpatialAudioMode.OFF, spatialAudioSession)
             PhoneSpatialAudioController.applyMode(ctx, mDevice, savedMode, persist = false)
         }
     }
